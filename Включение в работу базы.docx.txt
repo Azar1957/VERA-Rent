@@ -1,0 +1,301 @@
+Подробное ТЗ
+Углублённая спецификация: модуль расчёта рейтинга арендатора на ObjectScript (IRIS)
+Ниже представлена полная детализация подсистемы, которая реализует уникальное конкурентное преимущество платформы – многофакторный рейтинг арендатора (аккуратность, финансовая дисциплина, исполнение обязательств). Всё хранится и вычисляется на уровне глобалей InterSystems IRIS с использованием ObjectScript для максимальной производительности и целостности данных.
+
+1. Общая логика работы рейтинга
+* Три базовых показателя (каждый от 0 до 100):
+1. Acc (аккуратность обращения с техникой)
+2. Fin (финансовая дисциплина)
+3. Perf (исполнение договорных обязательств)
+* Итоговый рейтинг = (0.4 * Acc + 0.3 * Fin + 0.3 * Perf) * K_stability
+* Коэффициент надёжности K_stability ? [0.5, 1.2] зависит от стажа на платформе и количества завершённых аренд (чем больше аренд, тем выше вес новым оценкам).
+* Пересчёт выполняется асинхронно после закрытия заказа (по event-driven модели) – все изменения атомарны благодаря транзакциям IRIS.
+
+2. Структура глобалей для хранения рейтинговых данных
+objectscript
+; Глобаль профиля пользователя: основные метрики, агрегаты
+^UserProfile("UserID") = $LB(Name, Email, RegDate, TotalRents, CurrentScore)
+
+; Глобаль истории аренд с оценками по каждому заказу
+; Индекс: пользователь -> дата завершения -> заказ
+^RentHistory("UserID", $ZD(DateComplete,8), OrderID) = $LB(Acc, Fin, Perf, FinalRentScore)
+
+; Глобаль агрегированных статистик для быстрого пересчёта
+; Храним скользящую сумму и количество оценок для каждого из трёх параметров
+^ReputationStats("UserID", "Acc") = $LB(SumAcc, CountAcc)
+^ReputationStats("UserID", "Fin") = $LB(SumFin, CountFin)
+^ReputationStats("UserID", "Perf") = $LB(SumPerf, CountPerf)
+
+; Глобаль для кеширования итогового рейтинга и времени последнего обновления
+^ReputationCache("UserID") = $LB(OverallScore, UpdateTimestamp, StabilityFactor)
+
+; Глобаль для лога пересчётов (аудит)
+^ReputationAudit("UserID", $ZD($H,3), $ZH) = $LB(OldScore, NewScore, Reason, OrderID)
+* Все операции выполняются в рамках транзакций (TSTART/TCOMMIT) – чтобы при сбое не потерять согласованность.
+* Использование $INCREMENT для уникальных идентификаторов заказов и версий.
+
+3. Алгоритм расчёта базовых показателей (Acc, Fin, Perf)
+3.1. Аккуратность обращения (Acc) – от 0 до 100
+Источники:
+* Автоматическая оценка компьютерного зрения (CV) по фото до/после аренды (вес 70%)
+* Оценка арендодателя при приёмке (вес 20%)
+* Страховой случай: если зафиксирован ущерб через страховую компанию – снижение на 40–80 баллов в зависимости от тяжести (вес 10%, но может обнулить Acc при злостных повреждениях)
+Формула для одного заказа:
+text
+Acc_order = round(0.7 * CV_score + 0.2 * Owner_score + 0.1 * Insurance_factor)
+* CV_score – от 0 до 100, где 100 – идеальное совпадение состояния (нет новых повреждений), 0 – критические повреждения.
+* Owner_score – целое от 0 до 100, выставляется арендодателем при подтверждении возврата.
+* Insurance_factor = 100 – damage_penalty, где damage_penalty = 0 (нет ущерба), 40 (лёгкие), 80 (серьёзные), 100 (тотальная потеря).
+Накопление в глобали ^ReputationStats:
+При каждом завершённом заказе обновляются суммы и счётчики для скользящего окна (последние N аренд, N = 50). Если число аренд > 50, самая старая запись вычитается из суммы.
+3.2. Финансовая дисциплина (Fin)
+Источники:
+* Просрочка оплаты депозита / арендного платежа (штраф –10 баллов за каждый день просрочки до –60)
+* Автоматическая оплата через escrow: если платёж прошёл в срок – +5 баллов к базовому 70
+* Наличие задолженности на момент расчёта: если есть, то Fin = max(0, Fin - 30)
+Базовый расчёт:
+Начальная оценка для нового пользователя = 70.
+За каждую завершённую аренду без просрочек – прирост +2 балла (максимум 100).
+За просрочку – снижение по формуле: Fin = Fin - (days_overdue * 10), но не ниже 0.
+Алгоритм в ObjectScript:
+objectscript
+Set fin = 70
+If (pastDueDays > 0) {
+    Set fin = fin - (pastDueDays * 10)
+    If (fin < 0) Set fin = 0
+} Else {
+    Set fin = fin + 2
+    If (fin > 100) Set fin = 100
+}
+3.3. Исполнение договорных обязательств (Perf)
+Источники:
+* Нарушение сроков возврата техники: за каждый день просрочки –5 баллов.
+* Нарушение геозоны (выезд за пределы разрешённой зоны) –20 баллов за инцидент.
+* Невыполнение особых условий договора (например, использование техники не по назначению) –30 баллов.
+Логика:
+Начальное значение = 80. За каждую аренду без нарушений ? +1 балл (до 100). Нарушения вычитаются по указанным правилам.
+
+4. Вычисление скользящего среднего (обновление статистик)
+Ключевая функция ObjectScript – обновление сумм и счётчиков после каждого нового заказа.
+objectscript
+UpdateRentHistory(userID, orderID, newAcc, newFin, newPerf)
+{
+    ; Получаем текущие агрегаты
+    Set accStats = ^ReputationStats(userID, "Acc")
+    Set sumAcc = $LG(accStats,1), cntAcc = $LG(accStats,2)
+    Set finStats = ^ReputationStats(userID, "Fin")
+    Set sumFin = $LG(finStats,1), cntFin = $LG(finStats,2)
+    Set perfStats = ^ReputationStats(userID, "Perf")
+    Set sumPerf = $LG(perfStats,1), cntPerf = $LG(perfStats,2)
+    
+    ; Если достигнут лимит (MAX_HISTORY = 50) – удаляем самую старую запись
+    If (cntAcc >= 50) {
+        ; Находим самую старую запись в ^RentHistory(userID, ...)
+        Set oldestDate = $ORDER(^RentHistory(userID, ""))
+        Set oldestOrder = $ORDER(^RentHistory(userID, oldestDate, ""))
+        Set oldestData = ^RentHistory(userID, oldestDate, oldestOrder)
+        Set oldAcc = $LG(oldestData,1)
+        Set oldFin = $LG(oldestData,2)
+        Set oldPerf = $LG(oldestData,3)
+        ; Вычитаем из сумм
+        Set sumAcc = sumAcc - oldAcc
+        Set sumFin = sumFin - oldFin
+        Set sumPerf = sumPerf - oldPerf
+        ; Уменьшаем счётчики
+        Set cntAcc = cntAcc - 1
+        Set cntFin = cntFin - 1
+        Set cntPerf = cntPerf - 1
+        ; Удаляем старую запись (опционально оставляем для аудита)
+        Kill ^RentHistory(userID, oldestDate, oldestOrder)
+    }
+    
+    ; Добавляем новые оценки
+    Set sumAcc = sumAcc + newAcc
+    Set sumFin = sumFin + newFin
+    Set sumPerf = sumPerf + newPerf
+    Set cntAcc = cntAcc + 1
+    Set cntFin = cntFin + 1
+    Set cntPerf = cntPerf + 1
+    
+    ; Сохраняем обновлённые агрегаты
+    Set ^ReputationStats(userID, "Acc") = $LB(sumAcc, cntAcc)
+    Set ^ReputationStats(userID, "Fin") = $LB(sumFin, cntFin)
+    Set ^ReputationStats(userID, "Perf") = $LB(sumPerf, cntPerf)
+    
+    ; Записываем новую запись в историю
+    Set completeDate = $HOROLOG ; текущая дата в формате $H
+    Set ^RentHistory(userID, $ZD(completeDate,8), orderID) = $LB(newAcc, newFin, newPerf, 0)
+    
+    ; Пересчитываем итоговый рейтинг
+    Do RecalculateOverallRating(userID)
+}
+Вычисление средних значений:
+objectscript
+Set avgAcc = sumAcc / cntAcc
+Set avgFin = sumFin / cntFin
+Set avgPerf = sumPerf / cntPerf
+
+5. Коэффициент стабильности (K_stability)
+Формула:
+K_stability = MIN(1.2, 0.5 + (total_rents / 100))
+* total_rents – общее количество завершённых аренд за всё время (не ограничено 50).
+* Минимальное значение = 0.5 (для новичков, чтобы рейтинг не был завышен).
+* Максимальное = 1.2 (для опытных пользователей с более чем 70 арендами).
+ObjectScript:
+objectscript
+GetStabilityFactor(userID)
+{
+    Set profile = ^UserProfile(userID)
+    Set totalRents = $LG(profile, 4) ; четвёртый элемент – TotalRents
+    Set k = 0.5 + (totalRents / 100)
+    If (k > 1.2) Set k = 1.2
+    Quit k
+}
+
+6. Итоговый рейтинг и его кеширование
+objectscript
+RecalculateOverallRating(userID)
+{
+    ; Получить средние значения
+    Set accStat = ^ReputationStats(userID, "Acc")
+    Set finStat = ^ReputationStats(userID, "Fin")
+    Set perfStat = ^ReputationStats(userID, "Perf")
+    
+    Set avgAcc = $LG(accStat,1) / $LG(accStat,2)
+    Set avgFin = $LG(finStat,1) / $LG(finStat,2)
+    Set avgPerf = $LG(perfStat,1) / $LG(perfStat,2)
+    
+    ; Базовый рейтинг
+    Set baseScore = (0.4 * avgAcc) + (0.3 * avgFin) + (0.3 * avgPerf)
+    
+    ; Коэффициент стабильности
+    Set k = GetStabilityFactor(userID)
+    Set finalScore = baseScore * k
+    If (finalScore > 100) Set finalScore = 100
+    If (finalScore < 0) Set finalScore = 0
+    
+    ; Получить старый рейтинг из кеша
+    Set cache = ^ReputationCache(userID)
+    Set oldScore = $LG(cache,1)
+    
+    ; Обновить кеш
+    Set ^ReputationCache(userID) = $LB(finalScore, $H, k)
+    
+    ; Записать аудит только при изменении более чем на 1 балл
+    If ($ZABS(finalScore - oldScore) > 1) {
+        Set ^ReputationAudit(userID, $ZD($H,3), $ZH) = $LB(oldScore, finalScore, "PostRent", orderID)
+    }
+    
+    Quit finalScore
+}
+
+7. Пример вызова при завершении аренды (событие)
+objectscript
+OnRentalCompleted(orderID)
+{
+    ; Извлекаем данные о заказе из глобали ^RentalOrder(orderID)
+    Set orderData = ^RentalOrder(orderID)
+    Set userID = $LG(orderData, 2)     ; арендатор
+    Set cvScore = $LG(orderData, 15)   ; результат CV-сравнения (0-100)
+    Set ownerScore = $LG(orderData, 16); оценка владельца
+    Set insuranceFactor = $LG(orderData, 17)
+    Set pastDueDays = $LG(orderData, 18)
+    Set geoViolation = $LG(orderData, 19)
+    Set returnOverdueDays = $LG(orderData, 20)
+    
+    ; Вычисляем показатели для этого заказа
+    Set acc = (0.7 * cvScore) + (0.2 * ownerScore) + (0.1 * insuranceFactor)
+    Set fin = CalculateFinDiscipline(userID, pastDueDays)
+    Set perf = CalculatePerfDiscipline(returnOverdueDays, geoViolation, orderData)
+    
+    ; Обновляем историю и пересчитываем рейтинг
+    Do UpdateRentHistory(userID, orderID, acc, fin, perf)
+    
+    ; Дополнительно обновляем общее количество аренд в профиле
+    Set profile = ^UserProfile(userID)
+    Set totalRents = $LG(profile,4) + 1
+    Set ^UserProfile(userID) = $LB($LG(profile,1), $LG(profile,2), $LG(profile,3), totalRents, $LG(profile,5))
+}
+
+8. Функция для получения текущего рейтинга (используется в API)
+objectscript
+GetCurrentRating(userID)
+{
+    ; Проверяем, есть ли кеш
+    If ($DATA(^ReputationCache(userID)) = 0) {
+        ; Если пользователь новый – инициализируем
+        Do InitNewUser(userID)
+    }
+    Set cache = ^ReputationCache(userID)
+    Set score = $LG(cache,1)
+    Set updateTS = $LG(cache,2)
+    
+    ; Если кеш старше 24 часов – пересчитать (на случай, если были внешние изменения)
+    If (($H - updateTS) > 1) {
+        Set score = RecalculateOverallRating(userID)
+    }
+    Quit score
+}
+
+9. Инициализация нового пользователя
+objectscript
+InitNewUser(userID, name, email)
+{
+    Set ^UserProfile(userID) = $LB(name, email, $H, 0, 70)
+    ; Начальные пустые агрегаты (сумма 0, счётчик 0)
+    Set ^ReputationStats(userID, "Acc") = $LB(0,0)
+    Set ^ReputationStats(userID, "Fin") = $LB(0,0)
+    Set ^ReputationStats(userID, "Perf") = $LB(0,0)
+    ; Начальный кеш рейтинга (по умолчанию 50)
+    Set ^ReputationCache(userID) = $LB(50, $H, 0.5)
+}
+
+10. Дополнительные возможности – адаптивное изменение весов
+В будущем платформа может использовать AutoML для пересмотра весов (0.4, 0.3, 0.3) на основе данных о дефолтах и повреждениях. Модель обучается в IRIS:
+objectscript
+TrainRatingWeights()
+{
+    ; Извлекаем историю всех завершённых аренд и последующих инцидентов
+    ; Используем встроенный AutoML IRIS для логистической регрессии
+    Set model = ##class(%AutoML.Model).%New("RatingWeightOptimizer")
+    Do model.AddFeature("Acc")
+    Do model.AddFeature("Fin")
+    Do model.AddFeature("Perf")
+    Do model.SetTarget("IncidentFlag") ; 1 – был серьёзный инцидент
+    Do model.Train()
+    Set optimalWeights = model.GetCoefficients()
+    ; Сохранить в глобаль ^SystemParams("RatingWeights")
+    Set ^SystemParams("RatingWeights") = optimalWeights
+}
+После переобучения веса обновляются глобально.
+
+11. Производительность и масштабирование
+* Сложность запроса рейтинга – O(1) за счёт кеширования в ^ReputationCache.
+* Обновление после аренды – O(50) из-за удаления самой старой записи (линейная по размеру окна, но окно фиксированное – 50).
+* Объём глобали ^RentHistory: для 1 млн пользователей с 50 арендами – примерно 1e6 * 50 * 200 байт = 10 ГБ, что легко обрабатывается IRIS на одном узле.
+* Распараллеливание пересчётов – используется фоновый джоб (например, JOB в ObjectScript или очередь через %SYS.Task), чтобы не блокировать пользовательские запросы.
+
+12. Пример запроса через REST API (для фронтенда)
+json
+GET /api/v1/rating/{userID}
+Response:
+{
+  "userID": "U-12345",
+  "overallScore": 87.3,
+  "components": {
+    "accuracy": 92,
+    "financial": 85,
+    "performance": 84
+  },
+  "stabilityFactor": 1.05,
+  "lastUpdate": "2026-05-20T10:30:00Z"
+}
+
+13. Заключение по модулю рейтинга
+Предложенная реализация на ObjectScript полностью использует возможности глобалей IRIS:
+* Компактное хранение временных рядов (^RentHistory с датой в ключе)
+* Быстрые агрегаты через отдельные глобали ^ReputationStats
+* Атомарные обновления в транзакциях
+* Встроенные математические функции $LB, $LG, $ZABS для максимальной производительности
+Рейтинговая система становится двигателем доверия платформы, стимулирует аккуратное обращение с техникой и своевременные платежи, а также позволяет арендодателям автоматически отсеивать ненадёжных клиентов (пороговые значения рейтинга).
+

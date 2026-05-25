@@ -1,0 +1,202 @@
+[
+  {
+    "email": "alice@test.com",
+    "profile": "excellent",
+    "score": 69.4,
+    "acc": 95.3,
+    "fin": 78.0,
+    "perf": 84.0,
+    "k": 0.8,
+    "rentals": 30
+  },
+  {
+    "email": "bob@test.com",
+    "profile": "excellent",
+    "score": 69.4,
+    "acc": 95.4,
+    "fin": 78.0,
+    "perf": 84.0,
+    "k": 0.8,
+    "rentals": 30
+  },
+  {
+    "email": "carol@test.com",
+    "profile": "good",
+    "score": 57.8,
+    "acc": 85.8,
+    "fin": 77.2,
+    "perf": 83.6,
+    "k": 0.7,
+    "rentals": 20
+  },
+  {
+    "email": "dave@test.com",
+    "profile": "good",
+    "score": 57.4,
+    "acc": 84.5,
+    "fin": 77.2,
+    "perf": 83.6,
+    "k": 0.7,
+    "rentals": 20
+  },
+  {
+    "email": "eva@test.com",
+    "profile": "good",
+    "score": 57.8,
+    "acc": 85.9,
+    "fin": 77.2,
+    "perf": 83.6,
+    "k": 0.7,
+    "rentals": 20
+  },
+  {
+    "email": "frank@test.com",
+    "profile": "average",
+    "score": 44.5,
+    "acc": 74.3,
+    "fin": 56.2,
+    "perf": 73.0,
+    "k": 0.65,
+    "rentals": 15
+  },
+  {
+    "email": "greta@test.com",
+    "profile": "average",
+    "score": 46.5,
+    "acc": 73.3,
+    "fin": 63.4,
+    "perf": 77.1,
+    "k": 0.65,
+    "rentals": 15
+  },
+  {
+    "email": "hans@test.com",
+    "profile": "average",
+    "score": 45.5,
+    "acc": 74.7,
+    "fin": 58.1,
+    "perf": 75.6,
+    "k": 0.65,
+    "rentals": 15
+  },
+  {
+    "email": "irene@test.com",
+    "profile": "average",
+    "score": 45.1,
+    "acc": 73.1,
+    "fin": 58.0,
+    "perf": 76.0,
+    "k": 0.65,
+    "rentals": 15
+  },
+  {
+    "email": "jan@test.com",
+    "profile": "below_average",
+    "score": 19.6,
+    "acc": 57.0,
+    "fin": 19.1,
+    "perf": 14.1,
+    "k": 0.6,
+    "rentals": 10
+  },
+  {
+    "email": "katja@test.com",
+    "profile": "below_average",
+    "score": 22.8,
+    "acc": 56.8,
+    "fin": 6.7,
+    "perf": 44.1,
+    "k": 0.6,
+    "rentals": 10
+  },
+  {
+    "email": "lars@test.com",
+    "profile": "below_average",
+    "score": 22.9,
+    "acc": 60.1,
+    "fin": 18.0,
+    "perf": 29.4,
+    "k": 0.6,
+    "rentals": 10
+  },
+  {
+    "email": "maria@test.com",
+    "profile": "poor",
+    "score": 11.3,
+    "acc": 38.1,
+    "fin": 3.8,
+    "perf": 10.7,
+    "k": 0.58,
+    "rentals": 8
+  },
+  {
+    "email": "nico@test.com",
+    "profile": "poor",
+    "score": 11.3,
+    "acc": 36.6,
+    "fin": 5.0,
+    "perf": 11.2,
+    "k": 0.58,
+    "rentals": 8
+  },
+  {
+    "email": "olga@test.com",
+    "profile": "poor",
+    "score": 10.0,
+    "acc": 38.3,
+    "fin": 6.2,
+    "perf": 0.0,
+    "k": 0.58,
+    "rentals": 8
+  },
+  {
+    "email": "peter@test.com",
+    "profile": "new_user",
+    "score": 41.7,
+    "acc": 84.5,
+    "fin": 73.0,
+    "perf": 81.5,
+    "k": 0.52,
+    "rentals": 2
+  },
+  {
+    "email": "quinn@test.com",
+    "profile": "new_user",
+    "score": 40.9,
+    "acc": 80.8,
+    "fin": 73.0,
+    "perf": 81.5,
+    "k": 0.52,
+    "rentals": 2
+  },
+  {
+    "email": "rosa@test.com",
+    "profile": "improving",
+    "score": 41.4,
+    "acc": 75.9,
+    "fin": 34.7,
+    "perf": 76.3,
+    "k": 0.65,
+    "rentals": 15
+  },
+  {
+    "email": "stefan@test.com",
+    "profile": "declining",
+    "score": 30.0,
+    "acc": 68.5,
+    "fin": 59.0,
+    "perf": 3.6,
+    "k": 0.65,
+    "rentals": 15
+  },
+  {
+    "email": "tina@test.com",
+    "profile": "volatile",
+    "score": 22.6,
+    "acc": 62.0,
+    "fin": 34.0,
+    "perf": 5.2,
+    "k": 0.62,
+    "rentals": 12
+  }
+]
